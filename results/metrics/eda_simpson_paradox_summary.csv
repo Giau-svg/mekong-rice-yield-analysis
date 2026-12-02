@@ -1,0 +1,9 @@
+﻿feature,raw_pearson_r,within_pearson_r,within_p_value
+t2m_max_mean_c,0.4263,-0.1478,0.1645
+t2m_max_peak_c,0.4098,-0.1096,0.3037
+precip_total_mm,-0.7378,0.3691,0.0003
+rh2m_mean_pct,-0.6264,0.1586,0.1355
+vpd_mean_kpa,0.49,-0.1598,0.1325
+hot_days_gt35c,0.475,-0.0831,0.4363
+dry_days_lt1mm,0.881,-0.0926,0.3852
+heavy_rain_days_gt20mm,-0.5802,0.3809,0.0002

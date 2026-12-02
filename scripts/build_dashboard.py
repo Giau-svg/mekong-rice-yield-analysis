@@ -7,7 +7,7 @@ from sklearn.linear_model import Ridge, HuberRegressor
 os.makedirs('dashboard', exist_ok=True)
 
 # =============================================================================
-# 1. LOAD ALL VERIFIED PROCESSED DATASETS & METRICS
+# 1. LOAD ALL VERIFIED PURE-REGRESSION PROCESSED DATASETS & METRICS
 # =============================================================================
 t1 = pd.read_csv('data/processed/tier1_core_3seasons_model_ready.csv')
 t2_dx = pd.read_csv('data/processed/tier2_delta13_dong_xuan_model_ready.csv')
@@ -15,13 +15,12 @@ t2_comb = pd.read_csv('data/processed/tier2_delta13_combined_ht_td_model_ready.c
 
 reg_b = pd.read_csv('results/metrics/track_b_3seasons_model_comparison.csv')
 reg_a = pd.read_csv('results/metrics/track_a_delta13_model_comparison.csv')
-clf_all = pd.read_csv('results/metrics/classification_multimodel_comparison.csv')
-cl_val = pd.read_csv('results/metrics/clustering_13provinces_validation.csv')
-cl_assign = pd.read_csv('results/metrics/clustering_13provinces_assignments.csv')
-ar_all = pd.read_csv('results/metrics/association_rules_agroclimatic.csv')
 ols_diag = pd.read_csv('results/metrics/ols_assumptions_diagnostics_gd1_to_gd4.csv')
+alpha_sens = pd.read_csv('results/metrics/hyperparameter_alpha_sensitivity.csv')
 wcorr = pd.read_csv('results/metrics/eda_within_correlations.csv')
 outliers_3s = pd.read_csv('results/metrics/eda_3sigma_outliers_audit.csv')
+with open('results/metrics/master_analysis_summary.json', 'r', encoding='utf-8') as f:
+    master_summary = json.load(f)
 
 PARSIMONIOUS_METEO = [
     'vpd_mean_kpa', 'precip_total_mm', 'ws2m_mean_ms',
@@ -29,9 +28,9 @@ PARSIMONIOUS_METEO = [
 ]
 
 # =============================================================================
-# 2. EXPORT EXACT TRAINED WEIGHTS FOR LIVE WHAT-IF SIMULATOR
+# 2. EXPORT EXACT CV-SELECTED TRAINED WEIGHTS FOR LIVE WHAT-IF SIMULATOR
 # =============================================================================
-def fit_export_anomaly_model(df, group_cols, model_type='huber', include_year=True, alpha=10.0):
+def fit_export_anomaly_model(df, group_cols, model_type='huber', include_year=True, alpha=10.0, epsilon=1.5):
     dev = df[df['harvest_year'] <= 2022].copy()
     y_meds = dev.groupby(group_cols)['yield_t_ha'].median()
     x_meds = dev.groupby(group_cols)[PARSIMONIOUS_METEO].median()
@@ -51,7 +50,7 @@ def fit_export_anomaly_model(df, group_cols, model_type='huber', include_year=Tr
         X_z['year_z'] = (dev['harvest_year'].values - yr_mean) / yr_std
     y_arr = np.array(y_res)
     if model_type == 'huber':
-        mdl = HuberRegressor(alpha=alpha, epsilon=1.35, max_iter=1000).fit(X_z, y_arr)
+        mdl = HuberRegressor(alpha=alpha, epsilon=epsilon, max_iter=1000).fit(X_z, y_arr)
     else:
         mdl = Ridge(alpha=alpha).fit(X_z, y_arr)
 
@@ -68,26 +67,27 @@ def fit_export_anomaly_model(df, group_cols, model_type='huber', include_year=Tr
         'x_medians': {key_str(k): {c: round(float(x_meds.loc[k, c]), 4) for c in PARSIMONIOUS_METEO} for k in x_meds.index}
     }
 
-# Best Track B models (from Expanding-CV selection: Huber alpha=1.0, Ridge alpha=25.0)
-sim_track_b_huber = fit_export_anomaly_model(t1, ['province_id', 'season'], model_type='huber', include_year=True, alpha=1.0)
-sim_track_b_ridge = fit_export_anomaly_model(t1, ['province_id', 'season'], model_type='ridge', include_year=True, alpha=25.0)
-# Best Track A 13-province Dong Xuan model (Huber alpha=10.0)
-sim_track_a_dx_huber = fit_export_anomaly_model(t2_dx, ['province_id'], model_type='huber', include_year=True, alpha=10.0)
-
-# Tertiles for C1 yield tier badge (strictly from dev <= 2022)
-t2_all_dev = pd.concat([t2_dx, t2_comb], ignore_index=True)
-t2_all_dev = t2_all_dev[t2_all_dev['harvest_year'] <= 2022]
-q33, q67 = [round(float(x), 3) for x in np.quantile(t2_all_dev['yield_t_ha'], [1/3, 2/3])]
+# Exact Expanding-CV selected hyperparameters from track_b & track_a comparison tables
+sim_track_b_huber = fit_export_anomaly_model(t1, ['province_id', 'season'], model_type='huber', include_year=True, alpha=10.0, epsilon=1.5)
+sim_track_b_ridge = fit_export_anomaly_model(t1, ['province_id', 'season'], model_type='ridge', include_year=True, alpha=5.0)
+sim_track_a_dx_huber = fit_export_anomaly_model(t2_dx, ['province_id'], model_type='huber', include_year=True, alpha=50.0, epsilon=1.35)
 
 # =============================================================================
-# 3. BUILD COMPACT JSON PAYLOAD FOR DASHBOARD
+# 3. BUILD COMPACT JSON PAYLOAD (100% PURE REGRESSION)
 # =============================================================================
+out_3s_dx = outliers_3s[(outliers_3s['dataset'] == 'track_a_dx_13prov_127') & (outliers_3s['flag_3sigma'])]
+out_3s_by_prov = {}
+for pname_o, grp_o in out_3s_dx.groupby('province'):
+    out_3s_by_prov[pname_o] = [
+        {'year': int(r['harvest_year']), 'yield': float(r['yield_t_ha']), 'z': float(r['z_score'])}
+        for _, r in grp_o.iterrows()
+    ]
+
 provinces_meta = []
 for pid, g in t2_dx.groupby('province_id'):
     pname = g['province'].iloc[0]
     sub = g['ecological_subregion'].iloc[0]
     g_comb = t2_comb[t2_comb['province_id'] == pid]
-    cl_row = cl_assign[cl_assign['province_id'] == pid].iloc[0]
     g_t1 = t1[t1['province_id'] == pid]
     dx_series = g.sort_values('harvest_year')[['harvest_year', 'yield_t_ha', 'vpd_mean_kpa', 'precip_total_mm', 'ws2m_mean_ms', 'pre_season_rain_90d_mm', 'oni_pre_season', 'domain_outlier_flag']].to_dict(orient='records')
     comb_series = g_comb.sort_values('harvest_year')[['harvest_year', 'yield_t_ha', 'vpd_mean_kpa', 'precip_total_mm', 'ws2m_mean_ms', 'pre_season_rain_90d_mm', 'oni_pre_season', 'domain_outlier_flag']].to_dict(orient='records')
@@ -101,18 +101,12 @@ for pid, g in t2_dx.groupby('province_id'):
         'ecological_subregion': sub,
         'has_3seasons': len(g_t1) > 0,
         'dx_mean': round(float(g['yield_t_ha'].mean()), 2),
+        'dx_median': round(float(g['yield_t_ha'].median()), 2),
         'dx_min': round(float(g['yield_t_ha'].min()), 2),
         'dx_max': round(float(g['yield_t_ha'].max()), 2),
         'httd_mean': round(float(g_comb['yield_t_ha'].mean()), 2),
         'total_prod_10y_mt': round(float((g['production_t'].sum() + g_comb['production_t'].sum()) / 1e6), 2),
-        'clusters': {
-            'KMeans_K3': int(cl_row['KMeans_K3']),
-            'KMedoids_PAM_K3': int(cl_row['KMedoids_PAM_K3']),
-            'Agglomerative_Ward_K3': int(cl_row['Agglomerative_Ward_K3']),
-            'Agglomerative_Average_K3': int(cl_row['Agglomerative_Average_K3']),
-            'DBSCAN_eps2_8_min2': int(cl_row['DBSCAN_eps2_8_min2']),
-            'MeanShift_Auto': int(cl_row['MeanShift_Auto'])
-        },
+        'outliers_3sigma': out_3s_by_prov.get(pname, []),
         'dx_series': dx_series,
         'comb_series': comb_series,
         't1_series': t1_series
@@ -147,17 +141,23 @@ for f in simp_feats:
         'thu_dong_r': round(float(r_td['within_pearson_r']), 3)
     })
 
+reg_b_cols = ['model', 'train_2015_2022_mae', 'expanding_cv_mae', 'val_2021_2022_mae',
+              'test_2023_2024_mae', 'test_2023_2024_mse', 'test_2023_2024_rmse',
+              'test_2023_2024_mape_pct', 'test_2023_2024_r2',
+              'fit_predict_time_ms', 'complexity', 'interpretability']
+reg_a_cols = ['suite', 'model', 'expanding_cv_mae', 'test_2023_2024_mae',
+              'test_2023_2024_mse', 'test_2023_2024_rmse',
+              'test_2023_2024_mape_pct', 'test_2023_2024_r2',
+              'fit_predict_time_ms', 'complexity', 'interpretability']
+
 payload = {
-    'tier_thresholds': {'q33': q33, 'q67': q67},
+    'env': master_summary['environment'],
     'provinces': provinces_meta,
     'simpson': simpson_data,
-    'reg_track_b': reg_b[['model', 'train_2015_2022_mae', 'expanding_cv_mae', 'val_2021_2022_mae', 'test_2023_2024_mae', 'test_2023_2024_rmse', 'test_2023_2024_r2']].to_dict(orient='records'),
-    'reg_track_a': reg_a[['suite', 'model', 'expanding_cv_mae', 'test_2023_2024_mae', 'test_2023_2024_rmse', 'test_2023_2024_r2']].to_dict(orient='records'),
-    'clf_all': clf_all.to_dict(orient='records'),
+    'reg_track_b': reg_b[reg_b_cols].to_dict(orient='records'),
+    'reg_track_a': reg_a[reg_a_cols].to_dict(orient='records'),
     'ols_diag': ols_diag[['model', 'n', 'r2', 'adj_r2', 'f_pvalue_gd1', 'shapiro_p_gd2', 'max_vif_gd3', 'bp_p_gd4', 'white_p_gd4', 'aic', 'bic']].to_dict(orient='records'),
-    'cl_val': cl_val.fillna(-999).to_dict(orient='records'),
-    'rules_dx': ar_all[ar_all['dataset'] == 'TrackA_DX_13Prov_n127'].to_dict(orient='records'),
-    'outliers_3sigma': outliers_3s[outliers_3s['flag_3sigma']][['dataset', 'province', 'harvest_year', 'season', 'yield_t_ha', 'z_score']].to_dict(orient='records'),
+    'alpha_sens': alpha_sens.to_dict(orient='records'),
     'sim_models': {
         'track_b_huber': sim_track_b_huber,
         'track_b_ridge': sim_track_b_ridge,
@@ -168,14 +168,14 @@ payload = {
 payload_json = json.dumps(payload, ensure_ascii=False)
 
 # =============================================================================
-# 4. GENERATE STANDALONE OFFLINE INTERACTIVE DASHBOARD HTML
+# 4. GENERATE STANDALONE OFFLINE PURE-REGRESSION DASHBOARD HTML (4 TABS)
 # =============================================================================
 html_template = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Dashboard Phân tích Khí tượng & Năng suất Lúa ĐBSCL (2015–2024) — SGU</title>
+<title>Dashboard Hồi quy Khí tượng &amp; Năng suất Lúa ĐBSCL (2015–2024) — SGU</title>
 <style>
   :root {
     --navy: #0a3570;
@@ -260,7 +260,7 @@ html_template = r"""<!DOCTYPE html>
     margin-bottom: 16px;
   }
 
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
   .kpi {
     background: var(--card);
     border: 1px solid var(--border);
@@ -273,7 +273,7 @@ html_template = r"""<!DOCTYPE html>
   .kpi.r { border-top-color: var(--red); }
   .kpi.o { border-top-color: var(--orange); }
   .kpi .k-lbl { font-size: 11.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; }
-  .kpi .k-val { font-size: 22px; font-weight: 800; color: var(--navy); margin: 4px 0 2px; }
+  .kpi .k-val { font-size: 21px; font-weight: 800; color: var(--navy); margin: 4px 0 2px; }
   .kpi .k-sub { font-size: 11.5px; color: var(--muted); }
 
   .grid-2 { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; margin-bottom: 16px; }
@@ -306,9 +306,9 @@ html_template = r"""<!DOCTYPE html>
   .btn.warn { border-color: var(--orange); color: var(--orange); }
   .btn.warn:hover, .btn.warn.active { background: var(--orange); color: #fff; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 12.3px; }
-  th { background: var(--navy); color: #fff; padding: 7px 9px; text-align: left; font-weight: 600; }
-  td { padding: 6px 9px; border-bottom: 1px solid #e2e8f0; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.1px; }
+  th { background: var(--navy); color: #fff; padding: 7px 8px; text-align: left; font-weight: 600; white-space: nowrap; }
+  td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
   tr:nth-child(even) td { background: #f8fafc; }
   tr.hl td { background: #dcfce7; font-weight: 700; }
   tr.bad-row td { background: #fee2e2; }
@@ -336,19 +336,10 @@ html_template = r"""<!DOCTYPE html>
   .alert-box.ok { background: #f0fdf4; border-color: var(--green); color: #14532d; }
   .alert-box.info { background: #eff6ff; border-color: var(--blue); color: #1e3a8a; }
 
-  .cluster-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 14px; }
-  .cl-card { border-radius: 10px; padding: 14px; border: 1px solid var(--border); background: #f8fafc; border-left: 5px solid var(--blue); }
-  .cl-card.c0 { border-left-color: #2563eb; background: #eff6ff; }
-  .cl-card.c1 { border-left-color: #dc2626; background: #fef2f2; }
-  .cl-card.c2 { border-left-color: #16a34a; background: #f0fdf4; }
-  .cl-card.c-1 { border-left-color: #7c3aed; background: #f5f3ff; }
-  .cl-card.c3 { border-left-color: #d97706; background: #fffbeb; }
-  .cl-card.c4 { border-left-color: #0891b2; background: #ecfeff; }
-
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 14px; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
   .gal-item { background: #fff; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; cursor: pointer; transition: transform 0.15s; }
   .gal-item:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(0,0,0,0.1); }
-  .gal-item img { width: 100%; height: 240px; object-fit: contain; background: #fff; padding: 8px; display: block; }
+  .gal-item img { width: 100%; height: 245px; object-fit: contain; background: #fff; padding: 8px; display: block; }
   .gal-item .cap { padding: 10px 12px; font-size: 12.5px; font-weight: 700; color: var(--navy); border-top: 1px solid #e2e8f0; background: #f8fafc; }
 
   .lightbox { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.88); z-index: 999; align-items: center; justify-content: center; padding: 24px; }
@@ -361,27 +352,26 @@ html_template = r"""<!DOCTYPE html>
 
 <header>
   <div>
-    <h1>Dashboard Phân tích Khí tượng &amp; Năng suất Lúa Đồng bằng Sông Cửu Long (2015–2024)</h1>
-    <p>Đồ án Phân tích Dữ liệu — Khoa CNTT, ĐH Sài Gòn · CBGD: <strong>Phan Thành Huấn</strong> · SV: Lê Thị Ngọc Giàu &amp; Trần Ngọc An</p>
+    <h1>Dashboard Hồi quy Khí tượng &amp; Năng suất Lúa Đồng bằng Sông Cửu Long (2015–2024)</h1>
+    <p>Đồ án Phân tích Dữ liệu — Khoa CNTT, ĐH Sài Gòn · CBGD: <strong>Phan Thành Huấn</strong> · SV: Lê Thị Ngọc Giàu (3123410088) &amp; Trần Ngọc An (3123410004)</p>
   </div>
-  <div class="header-badges">
-    <span class="hbadge">13/13 Tỉnh ĐBSCL</span>
-    <span class="hbadge">3 Mùa vụ · 10 Năm</span>
-    <span class="hbadge">Offline · Dữ liệu thật 100%</span>
+  <div class="header-badges" id="headerBadges">
+    <span class="hbadge">Bài toán: Hồi quy (Regression)</span>
+    <span class="hbadge">13/13 Tỉnh · 3 Mùa vụ · 10 Năm</span>
+    <span class="hbadge">Offline · Seed=42 · Tái lập 100%</span>
   </div>
 </header>
 
 <nav class="tabs">
-  <button class="tab-btn active" onclick="switchTab('tab1', this)">1. Khám phá 13 Tỉnh &amp; Nghịch lý Simpson</button>
-  <button class="tab-btn" onclick="switchTab('tab2', this)">2. So sánh Đa Mô hình (Hồi quy &amp; Phân lớp)</button>
-  <button class="tab-btn" onclick="switchTab('tab3', this)">3. Mô phỏng Khí tượng &amp; Ước lượng (What-If)</button>
-  <button class="tab-btn" onclick="switchTab('tab4', this)">4. Phân vùng 13 Tỉnh (Gom cụm) &amp; Luật Apriori</button>
-  <button class="tab-btn" onclick="switchTab('tab5', this)">5. Thư viện 10 Biểu đồ 300 DPI</button>
+  <button class="tab-btn active" onclick="switchTab('tab1', this)">1. Khám phá 13 Tỉnh, 3 Vụ &amp; Nghịch lý Simpson</button>
+  <button class="tab-btn" onclick="switchTab('tab2', this)">2. So sánh Đa phương pháp Hồi quy, OLS &amp; Độ nhạy α</button>
+  <button class="tab-btn" onclick="switchTab('tab3', this)">3. Mô phỏng Hồi quy What-If (Huber &amp; Ridge)</button>
+  <button class="tab-btn" onclick="switchTab('tab4', this)">4. Thư viện 8 Biểu đồ Hồi quy (300 DPI)</button>
 </nav>
 
 <main>
   <div class="disclaimer">
-    <strong>Phạm vi &amp; Đối tượng thụ hưởng (DeTaiPTDL.pdf):</strong> Dashboard trực quan hóa toàn bộ dữ liệu sạch, kiểm định thống kê (GĐ1–GĐ4) và mô hình định lượng đã huấn luyện phục vụ <strong>học tập, nghiên cứu, tham khảo cho cơ quan quản lý/khuyến nông và chuỗi cung ứng lúa gạo ĐBSCL</strong>. Kết quả ước lượng mang tính <strong>hồi cứu (reduced-form)</strong>, không thay thế khuyến cáo nông học chính thức.
+    <strong>Phạm vi bài toán &amp; Tính trung thực khoa học:</strong> Toàn bộ đồ án tập trung duy nhất vào bài toán <strong>Hồi quy (Regression)</strong> theo thời gian (Past→Future, khóa kín Test 2023–2024), so sánh công bằng từ <strong>Baseline (Mean Predictor / Median) → Linear Regression (OLS) → Ridge / Lasso / Huber → Tree / RF / GBR / SVR / MLP</strong>. Kết quả phản ánh mối liên hệ hồi cứu (<em>reduced-form association</em>), chỉ mang tính tham khảo học thuật &amp; hỗ trợ ra quyết định, không thay thế khuyến cáo nông học chính thức.
   </div>
 
   <!-- TAB 1: EXPLORER & SIMPSON'S PARADOX -->
@@ -420,53 +410,58 @@ html_template = r"""<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <h2>Bảng số liệu chi tiết 10 năm của tỉnh đang chọn</h2>
-      <div class="sub">Dữ liệu khí tượng Area-Weighted Zonal Mean (GADM v4.1) &amp; chỉ số ENSO (NOAA PSL ONI)</div>
+      <h2>Bảng số liệu chi tiết 10 năm của tỉnh đang chọn (Đông Xuân)</h2>
+      <div class="sub">Khí tượng trung bình trọng số diện tích GADM v4.1 (21 ô lưới NASA POWER MERRA-2) &amp; chỉ số ENSO (NOAA PSL ONI)</div>
       <div style="overflow-x:auto;" id="provTableWrap"></div>
     </div>
   </section>
 
-  <!-- TAB 2: MULTI-MODEL COMPARISON -->
+  <!-- TAB 2: MULTI-METHOD REGRESSION COMPARISON + OLS + ALPHA SENSITIVITY -->
   <section id="tab2" class="panel">
     <div class="controls">
-      <label for="benchSelect">Chọn bảng so sánh đa hình thái mô hình:</label>
+      <label for="benchSelect">Chọn tuyến dữ liệu Hồi quy để so sánh các kỹ thuật:</label>
       <select id="benchSelect" onchange="renderTab2()">
-        <option value="reg_b">Hồi quy Tuyến B — 3 vụ tách riêng (20 mô hình, n=90)</option>
-        <option value="reg_a_dx127">Hồi quy Tuyến A — 13 tỉnh Đông Xuân Đủ 127 dòng (14 mô hình)</option>
-        <option value="reg_a_dx125">Hồi quy Tuyến A — 13 tỉnh Đông Xuân Ex-Salinity 125 (14 mô hình)</option>
-        <option value="reg_a_comb">Hồi quy Tuyến A — 13 tỉnh Hè Thu–Thu Đông 130 (13 mô hình)</option>
-        <option value="clf_c1_full">Phân lớp C1 — 3 hạng năng suất (Đầy đủ KT+Tỉnh+Vụ, 11 mô hình)</option>
-        <option value="clf_c1_w">Phân lớp C1 — 3 hạng năng suất (Thuần Khí tượng + Tiểu vùng, 11 mô hình)</option>
-        <option value="clf_c2">Phân lớp C2 — Nhị phân Rủi ro Sụt giảm &amp; Accuracy Paradox (10 mô hình)</option>
+        <option value="reg_b">Tuyến B — 3 vụ tách riêng (21 cấu hình Hồi quy, n=90)</option>
+        <option value="reg_a_dx127">Tuyến A — 13 tỉnh Đông Xuân Đủ 127 dòng (15 cấu hình, có hạn mặn)</option>
+        <option value="reg_a_dx125">Tuyến A — 13 tỉnh Đông Xuân Ex-Salinity 125 (15 cấu hình, bỏ 2 điểm mất trắng)</option>
+        <option value="reg_a_comb">Tuyến A — 13 tỉnh cụm Hè Thu–Thu Đông 130 (14 cấu hình)</option>
       </select>
+      <span id="envBadge" style="font-size:12px; color:#475569;"></span>
     </div>
 
     <div class="grid-2">
       <div class="card">
-        <h2 id="benchTitle">So sánh Mô hình</h2>
+        <h2 id="benchTitle">So sánh các kỹ thuật Hồi quy</h2>
         <div class="sub" id="benchSub"></div>
         <div class="svg-wrap" id="benchSvg"></div>
       </div>
-      <div class="card">
-        <h2>Bảng Kiểm định 4 Giả định OLS (GĐ1–GĐ4, Buổi 04)</h2>
-        <div class="sub">Cơ sở toán học giải thích vì sao cần chuyển từ OLS thuần sang Huber Loss &amp; HC3</div>
-        <div style="overflow-x:auto;" id="olsDiagWrap"></div>
+      <div style="display:flex; flex-direction:column; gap:0;">
+        <div class="card">
+          <h2>Kiểm định 4 Giả định OLS (GĐ1–GĐ4)</h2>
+          <div class="sub">Cơ sở toán học cho việc chuyển từ OLS thuần sang Ridge / Lasso / Huber Loss &amp; HC3</div>
+          <div style="overflow-x:auto;" id="olsDiagWrap"></div>
+        </div>
+        <div class="card">
+          <h2>Độ nhạy siêu tham số điều chuẩn α (Ridge &amp; Huber — Bước 8)</h2>
+          <div class="sub">Chứng minh sai số ổn định trên dải rộng α ∈ [1; 50], không nhạy cực đoan vào 1 điểm</div>
+          <div class="svg-wrap" id="alphaSensSvg"></div>
+        </div>
       </div>
     </div>
 
     <div class="card">
-      <h2>Bảng độ đo chi tiết toàn bộ mô hình đã thử nghiệm</h2>
-      <div class="sub">Khóa kín hoàn toàn tập Test 2023–2024; chọn cấu hình tối ưu trên Expanding-Window CV (2019–2022)</div>
+      <h2>Bảng so sánh công bằng toàn bộ độ đo Hồi quy (MAE · MSE · RMSE · MAPE · R² · Thời gian · Diễn giải)</h2>
+      <div class="sub">Cùng giao thức Past→Future · Chọn mô hình trên Expanding-Window CV (2019–2022) · Khóa kín hoàn toàn Test (2023–2024)</div>
       <div style="overflow-x:auto;" id="benchTableWrap"></div>
     </div>
   </section>
 
-  <!-- TAB 3: WHAT-IF SIMULATOR -->
+  <!-- TAB 3: WHAT-IF REGRESSION SIMULATOR -->
   <section id="tab3" class="panel">
     <div class="grid-2-eq">
       <div class="card">
-        <h2>Thiết lập Kịch bản Khí tượng (Mô hình thật đã huấn luyện)</h2>
-        <div class="sub">Trọng số xuất trực tiếp từ mô hình Huber &amp; Ridge huấn luyện trên tập dev (2015–2022)</div>
+        <h2>Thiết lập Kịch bản Khí tượng (Mô hình Hồi quy thật)</h2>
+        <div class="sub">Trọng số xuất trực tiếp từ mô hình Huber &amp; Ridge tối ưu trên Expanding-CV (2015–2022)</div>
         <div class="controls" style="margin-bottom:10px;">
           <label for="simProv">Tỉnh:</label>
           <select id="simProv" onchange="onSimScopeChange()"></select>
@@ -507,8 +502,8 @@ html_template = r"""<!DOCTYPE html>
       </div>
 
       <div class="card">
-        <h2>Kết quả Ước lượng &amp; Giải thích Đóng góp từng Biến</h2>
-        <div class="sub">Tính toán trực tiếp từ phương trình Fixed-Effects Median + β·z (không dùng hộp đen)</div>
+        <h2>Kết quả Dự báo Hồi quy &amp; Phân rã Đóng góp từng Biến</h2>
+        <div class="sub">Phương trình minh bạch: ŷ = Trung vị (Tỉnh×Vụ) + β₀ + Σ βⱼ·zⱼ (khả năng giải thích cao)</div>
         <div class="pred-box">
           <div style="font-size:12.5px; color:#cfe2ff;" id="simModelLabel">Mô hình: Huber Robust Anomaly + Trend</div>
           <div class="pred-val" id="simPredVal">— tấn/ha</div>
@@ -521,48 +516,10 @@ html_template = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <!-- TAB 4: CLUSTERING & APRIORI RULES -->
+  <!-- TAB 4: FIGURE GALLERY (8 PURE-REGRESSION FIGURES) -->
   <section id="tab4" class="panel">
     <div class="card">
-      <h2>
-        Phân vùng Khách quan 13 Tỉnh ĐBSCL (Buổi 11–12 — 9 Thuật toán Gom cụm)
-        <select id="clAlgoSelect" onchange="renderClusters()">
-          <option value="Agglomerative_Ward_K3">Agglomerative Ward (K=3) — Đồng thuận 5 thuật toán</option>
-          <option value="KMeans_K3">K-Means (K=3)</option>
-          <option value="KMedoids_PAM_K3">K-Medoids PAM (K=3)</option>
-          <option value="Agglomerative_Average_K3">Agglomerative Average (K=3 — ARI/NMI cao nhất)</option>
-          <option value="DBSCAN_eps2_8_min2">DBSCAN (eps=2,8, min=2) — Tách nhiễu Bến Tre</option>
-          <option value="MeanShift_Auto">MeanShift (Tự xác định số cụm)</option>
-        </select>
-      </h2>
-      <div class="sub" id="clMetricsSummary"></div>
-      <div class="cluster-cards" id="clusterCards"></div>
-    </div>
-
-    <div class="card">
-      <h2>Bộ lọc Luật Kết hợp Định lượng — Apriori (Buổi 06–07, Đông Xuân 13 tỉnh n=127)</h2>
-      <div class="sub">Rời rạc hóa bằng pd.cut / pd.qcut · Đầy đủ 5 độ đo: Support, Confidence, Lift, Leverage, Conviction</div>
-      <div class="controls">
-        <label for="arOutcome">Hệ quả (Consequent):</label>
-        <select id="arOutcome" onchange="renderRules()">
-          <option value="ALL">Tất cả mức năng suất</option>
-          <option value="NăngSuấtĐX=Cao">NăngSuấtĐX = Cao (Được mùa)</option>
-          <option value="NăngSuấtĐX=Thấp">NăngSuấtĐX = Thấp (Rủi ro)</option>
-          <option value="NăngSuấtĐX=TB">NăngSuấtĐX = Trung bình</option>
-        </select>
-        <label>Lift tối thiểu: <span id="arLiftVal">1.50</span></label>
-        <input type="range" id="arLift" min="1.0" max="2.8" step="0.1" value="1.5" style="width:140px;" oninput="renderRules()">
-        <label>Confidence tối thiểu: <span id="arConfVal">0.55</span></label>
-        <input type="range" id="arConf" min="0.50" max="0.95" step="0.05" value="0.55" style="width:140px;" oninput="renderRules()">
-      </div>
-      <div style="overflow-x:auto;" id="rulesTableWrap"></div>
-    </div>
-  </section>
-
-  <!-- TAB 5: FIGURE GALLERY -->
-  <section id="tab5" class="panel">
-    <div class="card">
-      <h2>Thư viện 10 Biểu đồ Chuẩn Xuất bản (300 DPI)</h2>
+      <h2>Thư viện 8 Biểu đồ Hồi quy Chuẩn Xuất bản (300 DPI)</h2>
       <div class="sub">Nhấp vào bất kỳ biểu đồ nào để phóng to toàn màn hình kiểm tra chi tiết số liệu</div>
       <div class="gallery" id="figGallery"></div>
     </div>
@@ -630,14 +587,16 @@ function renderTab1() {
     ? '(Tỉnh này thuộc Tuyến A — tự động hiển thị Đông Xuân & cụm Hè Thu–Thu Đông)'
     : '';
 
-  const clName = {0: 'Cụm 0: Ẩm gió · Năng suất cao', 1: 'Cụm 1: Ven biển rủi ro mặn cực đoan', 2: 'Cụm 2: Nội đồng Đông Bắc khô ấm'};
-  const dbText = p.clusters.DBSCAN_eps2_8_min2 === -1 ? 'NHIỄU (-1: Cực đoan mặn)' : `Cụm mật độ ${p.clusters.DBSCAN_eps2_8_min2}`;
+  const has3s = p.outliers_3sigma && p.outliers_3sigma.length > 0;
+  const outSummary = has3s
+    ? p.outliers_3sigma.map(o => `${o.year}: ${o.yield.toFixed(2)} (z=${o.z.toFixed(2)})`).join(' · ')
+    : 'Không có năm nào vượt ngưỡng |z| > 3';
 
   document.getElementById('tab1Kpis').innerHTML = `
-    <div class="kpi"><div class="k-lbl">Tiểu vùng sinh thái</div><div class="k-val" style="font-size:16px;">${SUB_VN[p.ecological_subregion]}</div><div class="k-sub">${clName[p.clusters.Agglomerative_Ward_K3]}</div></div>
-    <div class="kpi g"><div class="k-lbl">Đông Xuân TB / Min–Max</div><div class="k-val">${p.dx_mean.toFixed(2)} <span style="font-size:13px;">tấn/ha</span></div><div class="k-sub">Min ${p.dx_min.toFixed(2)} · Max ${p.dx_max.toFixed(2)}</div></div>
+    <div class="kpi"><div class="k-lbl">Tiểu vùng sinh thái</div><div class="k-val" style="font-size:16px;">${SUB_VN[p.ecological_subregion]}</div><div class="k-sub">${p.has_3seasons ? 'Thuộc cả Tuyến A (13 tỉnh) &amp; Tuyến B (3 vụ)' : 'Thuộc Tuyến A (toàn vùng 13 tỉnh ĐBSCL)'}</div></div>
+    <div class="kpi g"><div class="k-lbl">Đông Xuân TB / Trung vị</div><div class="k-val">${p.dx_mean.toFixed(2)} / ${p.dx_median.toFixed(2)} <span style="font-size:13px;">t/ha</span></div><div class="k-sub">Biên độ 10 năm: Min ${p.dx_min.toFixed(2)} · Max ${p.dx_max.toFixed(2)}</div></div>
     <div class="kpi"><div class="k-lbl">Hè Thu–Thu Đông TB</div><div class="k-val">${p.httd_mean.toFixed(2)} <span style="font-size:13px;">tấn/ha</span></div><div class="k-sub">Tổng sản lượng 10 năm: <strong>${p.total_prod_10y_mt} triệu tấn</strong></div></div>
-    <div class="kpi ${p.clusters.DBSCAN_eps2_8_min2 === -1 ? 'r' : 'o'}"><div class="k-lbl">Phát hiện mật độ DBSCAN</div><div class="k-val" style="font-size:16px;">${dbText}</div><div class="k-sub">${p.dx_min < 3.5 ? 'Có cú sốc hạn mặn cực đoan (vượt 3σ)' : 'Không có cú sốc mất trắng vượt 3σ'}</div></div>
+    <div class="kpi ${has3s ? 'r' : 'o'}"><div class="k-lbl">Kiểm định Ngoại lệ 3σ (ĐX)</div><div class="k-val" style="font-size:16px;">${has3s ? p.outliers_3sigma.length + ' sự kiện cực đoan' : 'Ổn định (0 điểm 3σ)'}</div><div class="k-sub">${outSummary}</div></div>
   `;
 
   // Render inline SVG line chart
@@ -649,7 +608,6 @@ function renderTab1() {
   const yOf = v => padT + ((yMax - v) / (yMax - yMin)) * (H - padT - padB);
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%; max-width:${W}px; height:auto;">`;
-  // Gridlines
   for (let yv = Math.ceil(yMin); yv <= 8; yv += 1) {
     const yy = yOf(yv);
     svg += `<line x1="${padL}" y1="${yy}" x2="${W-padR}" y2="${yy}" stroke="#e2e8f0" stroke-width="1"/>`;
@@ -659,7 +617,6 @@ function renderTab1() {
     const xx = xOf(yr);
     svg += `<text x="${xx}" y="${H-10}" text-anchor="middle" font-size="11" fill="#475569">${yr}</text>`;
   });
-  // Test shading 2023-2024
   svg += `<rect x="${xOf(2022.5)}" y="${padT}" width="${xOf(2024.15)-xOf(2022.5)}" height="${H-padT-padB}" fill="#eff6ff" opacity="0.8"/>`;
   svg += `<text x="${xOf(2023.3)}" y="${padT+13}" text-anchor="middle" font-size="10" font-weight="700" fill="#1e40af">Test khóa kín</text>`;
 
@@ -700,7 +657,7 @@ function renderTab1() {
   let tbl = `<table><thead><tr><th>Năm</th><th class="num">Năng suất ĐX (tấn/ha)</th><th class="num">VPD (kPa)</th><th class="num">Mưa trong vụ (mm)</th><th class="num">Gió 2m (m/s)</th><th class="num">Mưa 90n tiền vụ (mm)</th><th class="num">ENSO ONI</th><th>Ghi chú</th></tr></thead><tbody>`;
   rows.forEach(r => {
     const out = r.domain_outlier_flag !== 'none';
-    tbl += `<tr class="${out ? 'bad-row' : ''}"><td><strong>${r.harvest_year}</strong></td><td class="num"><strong>${r.yield_t_ha.toFixed(2)}</strong></td><td class="num">${r.vpd_mean_kpa.toFixed(3)}</td><td class="num">${r.precip_total_mm.toFixed(1)}</td><td class="num">${r.ws2m_mean_ms.toFixed(2)}</td><td class="num">${r.pre_season_rain_90d_mm.toFixed(1)}</td><td class="num">${r.oni_pre_season.toFixed(2)}</td><td>${out ? '<span class="tag r">Hạn mặn cực đoan (3σ)</span>' : (r.harvest_year >= 2023 ? '<span class="tag b">Test khóa kín</span>' : '<span class="tag g">Bình thường</span>')}</td></tr>`;
+    tbl += `<tr class="${out ? 'bad-row' : ''}"><td><strong>${r.harvest_year}</strong></td><td class="num"><strong>${r.yield_t_ha.toFixed(2)}</strong></td><td class="num">${r.vpd_mean_kpa.toFixed(3)}</td><td class="num">${r.precip_total_mm.toFixed(1)}</td><td class="num">${r.ws2m_mean_ms.toFixed(2)}</td><td class="num">${r.pre_season_rain_90d_mm.toFixed(1)}</td><td class="num">${r.oni_pre_season.toFixed(2)}</td><td>${out ? '<span class="tag r">Hạn mặn cực đoan (3σ)</span>' : (r.harvest_year >= 2023 ? '<span class="tag b">Test khóa kín</span>' : '<span class="tag g">Train/Val</span>')}</td></tr>`;
   });
   tbl += `</tbody></table>`;
   document.getElementById('provTableWrap').innerHTML = tbl;
@@ -741,71 +698,55 @@ function renderSimpson() {
 }
 
 // =========================================================================
-// TAB 2: MULTI-MODEL COMPARISON + OLS DIAGNOSTICS
+// TAB 2: MULTI-METHOD REGRESSION COMPARISON + OLS + ALPHA SENSITIVITY
 // =========================================================================
 function renderTab2() {
   const key = document.getElementById('benchSelect').value;
-  let rows = [], metricCol = '', secondaryCol = '', higherBetter = false, title = '', sub = '';
+  document.getElementById('envBadge').textContent = `Môi trường: Python ${DATA.env.python} · scikit-learn ${DATA.env.scikit_learn} · seed=${DATA.env.random_seed}`;
+
+  let rows = [], title = '', sub = '';
   if (key === 'reg_b') {
     rows = DATA.reg_track_b;
-    metricCol = 'expanding_cv_mae'; secondaryCol = 'test_2023_2024_mae'; higherBetter = false;
-    title = 'Hồi quy Tuyến B — 3 vụ tách riêng (20 mô hình)';
+    title = 'Hồi quy Tuyến B — 3 vụ tách riêng (21 mô hình, n=90)';
     sub = 'Xanh đậm: Expanding-CV MAE (chọn mô hình) · Cam: Test MAE khóa kín (2023–2024) · Nhỏ hơn tốt hơn';
-  } else if (key.startsWith('reg_a_')) {
-    const mapS = {'reg_a_dx127': 'delta13_dong_xuan_full_127', 'reg_a_dx125': 'delta13_dong_xuan_ex_salinity_125', 'reg_a_comb': 'delta13_combined_ht_td_130'};
-    rows = DATA.reg_track_a.filter(r => r.suite === mapS[key]);
-    metricCol = 'expanding_cv_mae'; secondaryCol = 'test_2023_2024_mae'; higherBetter = false;
-    title = 'Hồi quy Tuyến A — ' + mapS[key];
-    sub = 'Xanh đậm: Expanding-CV MAE · Cam: Test MAE (2023–2024) · Nhỏ hơn tốt hơn';
   } else {
-    const fMap = {
-      'clf_c1_full': r => r.task === 'C1_3Class_YieldTier' && r.feature_regime === 'full_context',
-      'clf_c1_w': r => r.task === 'C1_3Class_YieldTier' && r.feature_regime === 'weather_subregion',
-      'clf_c2': r => r.task === 'C2_Binary_UnderperformRisk'
+    const mapS = {
+      'reg_a_dx127': ['delta13_dong_xuan_full_127', 'Hồi quy Tuyến A — 13 tỉnh Đông Xuân Đủ 127 dòng (có hạn mặn)'],
+      'reg_a_dx125': ['delta13_dong_xuan_ex_salinity_125', 'Hồi quy Tuyến A — 13 tỉnh Đông Xuân Ex-Salinity 125'],
+      'reg_a_comb': ['delta13_combined_ht_td_130', 'Hồi quy Tuyến A — 13 tỉnh cụm Hè Thu–Thu Đông 130']
     };
-    rows = DATA.clf_all.filter(fMap[key]);
-    metricCol = 'exp_cv_f1'; secondaryCol = 'test_f1'; higherBetter = true;
-    title = key === 'clf_c2' ? 'Phân lớp Nhị phân C2 — Rủi ro Sụt giảm (Minh họa Accuracy Paradox)' : 'Phân lớp Đa lớp C1 — 3 hạng mức năng suất (n=257)';
-    sub = 'Xanh đậm: Expanding-CV F1 · Xanh lá: Test F1 khóa kín (2023–2024) · Cao hơn tốt hơn';
+    rows = DATA.reg_track_a.filter(r => r.suite === mapS[key][0]);
+    title = mapS[key][1];
+    sub = 'Xanh đậm: Expanding-CV MAE (chọn mô hình) · Cam: Test MAE (2023–2024) · Nhỏ hơn tốt hơn';
   }
   document.getElementById('benchTitle').textContent = title;
   document.getElementById('benchSub').textContent = sub;
 
   // Bar Chart SVG
-  const maxVal = Math.max(...rows.map(r => Math.max(r[metricCol] || 0, r[secondaryCol] || 0)), 0.01) * 1.15;
-  const rowH = 26, W = 660, H = 26 + rows.length * rowH;
-  const padL = 215, barArea = W - padL - 60;
+  const maxVal = Math.max(...rows.map(r => Math.max(r.expanding_cv_mae || 0, r.test_2023_2024_mae || 0)), 0.01) * 1.15;
+  const rowH = 25, W = 680, H = 26 + rows.length * rowH;
+  const padL = 225, barArea = W - padL - 75;
   let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%; max-width:${W}px; height:auto;">`;
   rows.forEach((r, i) => {
-    const y = 16 + i * rowH;
-    const v1 = r[metricCol] || 0, v2 = r[secondaryCol] || 0;
+    const y = 14 + i * rowH;
+    const v1 = r.expanding_cv_mae || 0, v2 = r.test_2023_2024_mae || 0;
     const w1 = (v1 / maxVal) * barArea, w2 = (v2 / maxVal) * barArea;
-    svg += `<text x="${padL-8}" y="${y+14}" text-anchor="end" font-size="10.8" font-weight="600" fill="#1e293b">${r.model}</text>`;
+    svg += `<text x="${padL-8}" y="${y+13}" text-anchor="end" font-size="10.5" font-weight="600" fill="#1e293b">${r.model}</text>`;
     svg += `<rect x="${padL}" y="${y}" width="${Math.max(w1,2)}" height="9" rx="2" fill="#1d4ed8"/>`;
-    svg += `<rect x="${padL}" y="${y+10}" width="${Math.max(w2,2)}" height="9" rx="2" fill="${higherBetter ? '#16a34a' : '#ea580c'}"/>`;
-    svg += `<text x="${padL + Math.max(w1,w2) + 5}" y="${y+14}" font-size="10" font-weight="700" fill="#334155">${v1.toFixed(3)} / ${v2.toFixed(3)}</text>`;
+    svg += `<rect x="${padL}" y="${y+10}" width="${Math.max(w2,2)}" height="9" rx="2" fill="#ea580c"/>`;
+    svg += `<text x="${padL + Math.max(w1,w2) + 5}" y="${y+13}" font-size="9.8" font-weight="700" fill="#334155">${v1.toFixed(3)} / ${v2.toFixed(3)}</text>`;
   });
   svg += `</svg>`;
   document.getElementById('benchSvg').innerHTML = svg;
 
-  // Table
-  const bestPrimary = higherBetter ? Math.max(...rows.map(r => r[metricCol])) : Math.min(...rows.map(r => r[metricCol]));
-  let tbl = '<table><thead><tr>';
-  if (key.startsWith('reg_')) {
-    tbl += '<th>Mô hình</th><th class="num">Exp-CV MAE</th><th class="num">Test MAE</th><th class="num">Test RMSE</th><th class="num">Test R²</th></tr></thead><tbody>';
-    rows.forEach(r => {
-      const isBest = Math.abs(r[metricCol] - bestPrimary) < 1e-6;
-      const isOverfit = r.test_2023_2024_mae > 0.33 && key === 'reg_b';
-      tbl += `<tr class="${isBest ? 'hl' : (isOverfit ? 'bad-row' : '')}"><td>${r.model}</td><td class="num">${r.expanding_cv_mae.toFixed(4)}</td><td class="num">${r.test_2023_2024_mae.toFixed(4)}</td><td class="num">${r.test_2023_2024_rmse.toFixed(4)}</td><td class="num">${r.test_2023_2024_r2.toFixed(4)}</td></tr>`;
-    });
-  } else {
-    tbl += '<th>Mô hình</th><th class="num">5-Fold F1</th><th class="num">Exp-CV F1</th><th class="num">Test Acc</th><th class="num">Test Prec</th><th class="num">Test Rec</th><th class="num">Test F1</th><th class="num">Test AUC</th></tr></thead><tbody>';
-    rows.forEach(r => {
-      const isBest = Math.abs(r.test_f1 - Math.max(...rows.map(x => x.test_f1))) < 1e-6;
-      const isZero = key === 'clf_c2' && r.test_f1 === 0 && r.model !== 'Dummy_Baseline';
-      tbl += `<tr class="${isBest ? 'hl' : (isZero ? 'bad-row' : '')}"><td>${r.model}</td><td class="num">${r.skf5_f1.toFixed(4)}</td><td class="num">${r.exp_cv_f1.toFixed(4)}</td><td class="num">${(r.test_acc*100).toFixed(1)}%</td><td class="num">${r.test_precision.toFixed(4)}</td><td class="num">${r.test_recall.toFixed(4)}</td><td class="num"><strong>${r.test_f1.toFixed(4)}</strong></td><td class="num">${r.test_auc.toFixed(4)}</td></tr>`;
-    });
-  }
+  // Full Metrics Table (MAE, MSE, RMSE, MAPE, R², Runtime, Complexity, Interpretability)
+  const bestCv = Math.min(...rows.map(r => r.expanding_cv_mae));
+  let tbl = '<table><thead><tr><th>Mô hình Hồi quy</th><th class="num">Exp-CV MAE</th><th class="num">Test MAE</th><th class="num">Test MSE</th><th class="num">Test RMSE</th><th class="num">MAPE (%)</th><th class="num">Test R²</th><th class="num">Thời gian (ms)</th><th>Độ phức tạp</th><th>Khả năng giải thích</th></tr></thead><tbody>';
+  rows.forEach(r => {
+    const isBest = Math.abs(r.expanding_cv_mae - bestCv) < 1e-6;
+    const isBad = (r.model === 'Baseline_Global_Mean') || (key === 'reg_b' && r.test_2023_2024_mae > 0.33);
+    tbl += `<tr class="${isBest ? 'hl' : (isBad ? 'bad-row' : '')}"><td>${r.model}</td><td class="num"><strong>${r.expanding_cv_mae.toFixed(4)}</strong></td><td class="num">${r.test_2023_2024_mae.toFixed(4)}</td><td class="num">${r.test_2023_2024_mse.toFixed(4)}</td><td class="num">${r.test_2023_2024_rmse.toFixed(4)}</td><td class="num">${r.test_2023_2024_mape_pct.toFixed(2)}%</td><td class="num">${r.test_2023_2024_r2.toFixed(4)}</td><td class="num">${r.fit_predict_time_ms.toFixed(1)}</td><td>${r.complexity}</td><td>${r.interpretability}</td></tr>`;
+  });
   tbl += '</tbody></table>';
   document.getElementById('benchTableWrap').innerHTML = tbl;
 
@@ -817,10 +758,47 @@ function renderTab2() {
   });
   dt += '</tbody></table>';
   document.getElementById('olsDiagWrap').innerHTML = dt;
+
+  // Alpha Sensitivity SVG (Ridge & Huber CV vs Test)
+  const ridgeA = DATA.alpha_sens.filter(x => x.model === 'Ridge_Trend');
+  const huberA = DATA.alpha_sens.filter(x => x.model === 'Huber_Trend');
+  const aW = 540, aH = 225, pL = 48, pR = 20, pT = 18, pB = 34;
+  const logMin = Math.log10(0.1), logMax = Math.log10(200);
+  const xA = a => pL + ((Math.log10(a) - logMin) / (logMax - logMin)) * (aW - pL - pR);
+  const yA = v => pT + ((0.275 - v) / (0.275 - 0.12)) * (aH - pT - pB);
+  let asvg = `<svg viewBox="0 0 ${aW} ${aH}" style="width:100%; max-width:${aW}px; height:auto;">`;
+  [0.14, 0.18, 0.22, 0.26].forEach(yv => {
+    const yy = yA(yv);
+    asvg += `<line x1="${pL}" y1="${yy}" x2="${aW-pR}" y2="${yy}" stroke="#e2e8f0" stroke-width="1"/>`;
+    asvg += `<text x="${pL-6}" y="${yy+4}" text-anchor="end" font-size="10" fill="#475569">${yv.toFixed(2)}</text>`;
+  });
+  [0.1, 1, 10, 50, 200].forEach(av => {
+    const xx = xA(av);
+    asvg += `<text x="${xx}" y="${aH-10}" text-anchor="middle" font-size="10" fill="#475569">α=${av}</text>`;
+  });
+  // Baseline CV line
+  asvg += `<line x1="${pL}" y1="${yA(0.2624)}" x2="${aW-pR}" y2="${yA(0.2624)}" stroke="#dc2626" stroke-dasharray="4,3" stroke-width="1.3"/>`;
+  asvg += `<text x="${aW-pR-4}" y="${yA(0.2624)-4}" text-anchor="end" font-size="9.5" fill="#dc2626" font-weight="700">Baseline CV (0,262)</text>`;
+
+  function plotCurve(arr, field, col, dash) {
+    const pts = arr.map(r => `${xA(r.alpha)},${yA(r[field])}`).join(' ');
+    asvg += `<polyline fill="none" stroke="${col}" stroke-width="2.1" stroke-dasharray="${dash}" points="${pts}"/>`;
+    arr.forEach(r => {
+      asvg += `<circle cx="${xA(r.alpha)}" cy="${yA(r[field])}" r="3.2" fill="${col}"><title>${r.model} α=${r.alpha}: ${field}=${r[field]}</title></circle>`;
+    });
+  }
+  plotCurve(ridgeA, 'expanding_cv_mae', '#1d4ed8', '');
+  plotCurve(ridgeA, 'test_mae', '#1d4ed8', '5,3');
+  plotCurve(huberA, 'expanding_cv_mae', '#15803d', '');
+  plotCurve(huberA, 'test_mae', '#15803d', '5,3');
+  asvg += `<text x="${pL+6}" y="${pT+11}" font-size="10" font-weight="700" fill="#1d4ed8">— Ridge CV  -- Test</text>`;
+  asvg += `<text x="${pL+130}" y="${pT+11}" font-size="10" font-weight="700" fill="#15803d">— Huber CV  -- Test</text>`;
+  asvg += `</svg>`;
+  document.getElementById('alphaSensSvg').innerHTML = asvg;
 }
 
 // =========================================================================
-// TAB 3: LIVE WHAT-IF SIMULATOR (EXACT TRAINED WEIGHTS)
+// TAB 3: LIVE WHAT-IF REGRESSION SIMULATOR (EXACT CV-SELECTED WEIGHTS)
 // =========================================================================
 function initTab3() {
   const sp = document.getElementById('simProv');
@@ -843,10 +821,10 @@ function getActiveSimModelAndKey() {
       ss.innerHTML = '<option value="dong_xuan">Đông Xuân</option><option value="he_thu">Hè Thu</option><option value="thu_dong">Thu Đông</option>';
     }
     const season = ss.value || 'dong_xuan';
-    return { mdl: DATA.sim_models.track_b_huber, ridge: DATA.sim_models.track_b_ridge, key: `${pid}|${season}`, province: p, season: season, label: 'Tuyến B — Huber Robust + Trend (đối chiếu Ridge)' };
+    return { mdl: DATA.sim_models.track_b_huber, ridge: DATA.sim_models.track_b_ridge, key: `${pid}|${season}`, province: p, season: season, label: 'Tuyến B — Huber Robust (α=10, ε=1,5) + đối chiếu Ridge (α=5)' };
   } else {
     ss.innerHTML = '<option value="dong_xuan">Đông Xuân (Toàn vùng 13 tỉnh)</option>';
-    return { mdl: DATA.sim_models.track_a_dx_huber, ridge: null, key: pid, province: p, season: 'dong_xuan', label: 'Tuyến A (13 tỉnh ĐX) — Huber Robust + Trend' };
+    return { mdl: DATA.sim_models.track_a_dx_huber, ridge: null, key: pid, province: p, season: 'dong_xuan', label: 'Tuyến A (13 tỉnh ĐX) — Huber Robust (α=50) + Trend' };
   }
 }
 
@@ -924,6 +902,7 @@ function updateSim() {
     contribs.push({ feature: f, label: FEAT_VN[f] || f, contrib: c, z: z });
   });
   const pred = Math.max(0.1, yBase + delta);
+  const pctChange = (delta / yBase) * 100;
 
   let ridgeText = '';
   if (ctx.ridge) {
@@ -932,29 +911,29 @@ function updateSim() {
       const z = f === 'year_z' ? (yr - ctx.ridge.year_mean) / ctx.ridge.year_std : (vals[f] - ctx.ridge.x_medians[ctx.key][f]) / ctx.ridge.stds[f];
       dr += ctx.ridge.coefs[idx] * z;
     });
-    ridgeText = `<span>Ridge đối chiếu: <strong>${(ctx.ridge.y_medians[ctx.key] + dr).toFixed(2)} tấn/ha</strong></span>`;
+    ridgeText = `<span>Ridge (L2) đối chiếu: <strong>${(ctx.ridge.y_medians[ctx.key] + dr).toFixed(2)} tấn/ha</strong></span>`;
   }
 
-  const tier = pred >= DATA.tier_thresholds.q67 ? 'CAO (≥ 6,49)' : (pred >= DATA.tier_thresholds.q33 ? 'TRUNG BÌNH (5,58–6,49)' : 'THẤP (< 5,58)');
   document.getElementById('simModelLabel').textContent = `${ctx.label} · ${ctx.province.province} — Vụ ${SEASON_VN[ctx.season]}`;
   document.getElementById('simPredVal').textContent = `${pred.toFixed(2)} tấn/ha`;
   document.getElementById('simPredMeta').innerHTML = `
-    <span>Baseline lịch sử: <strong>${yBase.toFixed(2)}</strong></span>
-    <span>Chênh lệch: <strong>${delta >= 0 ? '+' : ''}${delta.toFixed(2)} tấn/ha</strong></span>
-    <span>Phân hạng C1: <strong>${tier}</strong></span>
+    <span>Baseline trung vị: <strong>${yBase.toFixed(2)}</strong></span>
+    <span>Chênh lệch: <strong>${delta >= 0 ? '+' : ''}${delta.toFixed(2)} tấn/ha (${pctChange >= 0 ? '+' : ''}${pctChange.toFixed(1)}%)</strong></span>
     ${ridgeText}
   `;
 
-  // Alerts (CART Rule + Coastal OVB Warning)
+  // Pure-regression domain alerts (no off-topic algorithms)
   let alerts = '';
   const zPre90 = (vals.pre_season_rain_90d_mm - xm.pre_season_rain_90d_mm) / mdl.stds.pre_season_rain_90d_mm;
-  if (vals.oni_pre_season > 0.80 && zPre90 <= -0.47) {
-    alerts += `<div class="alert-box warn"><strong>⚠ Kích hoạt Luật Cây Quyết định CART:</strong> El Niño mạnh (ONI &gt; +0,80) kèm thiếu hụt mưa 90 ngày tiền vụ → <strong>Cảnh báo rủi ro sụt giảm năng suất dưới kỳ vọng!</strong></div>`;
-  } else if (vals.oni_pre_season < -0.5 && ctx.province.ecological_subregion === 'upstream_alluvial_3crop' && ctx.season === 'dong_xuan') {
-    alerts += `<div class="alert-box ok"><strong>✓ Khớp Luật Apriori thuận lợi (Lift 2,46–3,02):</strong> La Niña tại vùng thượng nguồn thuận lợi cho năng suất Đông Xuân nhóm Cao.</div>`;
+  if (vals.oni_pre_season >= 1.0 && zPre90 < -0.5) {
+    alerts += `<div class="alert-box warn"><strong>⚠ Tín hiệu bất lợi El Niño + Thiếu mưa tiền vụ:</strong> ONI = +${vals.oni_pre_season.toFixed(2)} kèm mưa 90 ngày trước vụ thấp hơn trung vị lịch sử → cần chủ động theo dõi nguồn nước tưới và thời điểm xuống giống.</div>`;
+  } else if (vals.ws2m_mean_ms > xm.ws2m_mean_ms + 0.6 && ctx.season === 'thu_dong') {
+    alerts += `<div class="alert-box warn"><strong>⚠ Nguy cơ gió mạnh vụ Thu Đông:</strong> Tốc độ gió 2m vượt cao so với trung vị lịch sử (tương quan phần dư r = −0,61 ở vụ Thu Đông → rủi ro đổ ngã).</div>`;
+  } else if (delta > 0.15) {
+    alerts += `<div class="alert-box ok"><strong>✓ Kịch bản thuận lợi so với trung vị lịch sử:</strong> Năng suất dự báo tăng +${delta.toFixed(2)} tấn/ha (+${pctChange.toFixed(1)}%) nhờ xu hướng kỹ thuật và điều kiện khí tượng tích cực.</div>`;
   }
   if (ctx.province.ecological_subregion === 'coastal_salinity_prone' && ctx.season === 'dong_xuan' && vals.oni_pre_season >= 0.7) {
-    alerts += `<div class="alert-box info"><strong>ℹ Lưu ý OVB Vùng ven biển (${ctx.province.province}):</strong> Mô hình chỉ dùng khí tượng bề mặt; trong năm El Niño cần theo dõi thêm độ mặn thực địa (g/l) &amp; lưu lượng Mê Kông (như bài học Bến Tre 2016/2020).</div>`;
+    alerts += `<div class="alert-box info"><strong>ℹ Cảnh báo biến bỏ sót (OVB) vùng ven biển (${ctx.province.province}):</strong> Mô hình hồi quy chỉ dùng khí tượng bề mặt; trong năm El Niño cần kết hợp đo độ mặn thực địa (g/l) &amp; lưu lượng Mê Kông (như bài học nghịch lý mưa Bến Tre 2015 vs 2020).</div>`;
   }
   document.getElementById('simAlerts').innerHTML = alerts;
 
@@ -977,73 +956,18 @@ function updateSim() {
 }
 
 // =========================================================================
-// TAB 4: CLUSTERING & APRIORI EXPLORER
-// =========================================================================
-function renderClusters() {
-  const algo = document.getElementById('clAlgoSelect').value;
-  const v = DATA.cl_val.find(x => x.algorithm === algo);
-  document.getElementById('clMetricsSummary').innerHTML =
-    `<strong>Internal Validation:</strong> SSE = <code>${v.internal_sse.toFixed(2)}</code> · Silhouette = <code>${v.internal_silhouette > -900 ? v.internal_silhouette.toFixed(3) : 'N/A'}</code> · Calinski-Harabasz = <code>${v.internal_calinski_harabasz > -900 ? v.internal_calinski_harabasz.toFixed(2) : 'N/A'}</code> &nbsp;|&nbsp; <strong>External (vs 3 tiểu vùng):</strong> ARI = <code>${v.external_ari_vs_subregion.toFixed(3)}</code> · NMI = <code>${v.external_nmi_vs_subregion.toFixed(3)}</code>`;
-
-  const groups = {};
-  DATA.provinces.forEach(p => {
-    const cid = p.clusters[algo];
-    if (!groups[cid]) groups[cid] = [];
-    groups[cid].push(p);
-  });
-  let html = '';
-  Object.keys(groups).sort((a,b) => Number(a)-Number(b)).forEach(cid => {
-    const arr = groups[cid];
-    const title = cid === '-1' ? 'Cụm -1: ĐIỂM NHIỄU / CỰC ĐOAN (DBSCAN)' : `Cụm dữ liệu ${cid} (${arr.length} tỉnh)`;
-    const meanDx = (arr.reduce((s,p) => s + p.dx_mean, 0) / arr.length).toFixed(2);
-    html += `<div class="cl-card c${cid}"><h3 style="font-size:14px;color:var(--navy);margin-bottom:6px;">${title}</h3><div style="font-size:12px;color:#475569;margin-bottom:8px;">Năng suất ĐX TB cụm: <strong>${meanDx} tấn/ha</strong></div><div style="display:flex;flex-wrap:wrap;gap:5px;">`;
-    arr.forEach(p => {
-      const badgeCls = p.ecological_subregion === 'coastal_salinity_prone' ? 'r' : (p.ecological_subregion === 'upstream_alluvial_3crop' ? 'b' : 'o');
-      html += `<span class="tag ${badgeCls}" title="ĐX TB: ${p.dx_mean} | Min: ${p.dx_min}">${p.province} (${p.dx_mean})</span>`;
-    });
-    html += `</div></div>`;
-  });
-  document.getElementById('clusterCards').innerHTML = html;
-}
-
-function renderRules() {
-  const outF = document.getElementById('arOutcome').value;
-  const minL = parseFloat(document.getElementById('arLift').value);
-  const minC = parseFloat(document.getElementById('arConf').value);
-  document.getElementById('arLiftVal').textContent = minL.toFixed(2);
-  document.getElementById('arConfVal').textContent = minC.toFixed(2);
-
-  const filtered = DATA.rules_dx.filter(r =>
-    (outF === 'ALL' || r.consequent === outF) && r.lift >= minL && r.confidence >= minC
-  );
-  if (!filtered.length) {
-    document.getElementById('rulesTableWrap').innerHTML = '<p style="padding:12px;color:#64748b;">Không có luật nào thỏa mãn ngưỡng lọc hiện tại. Hãy giảm nhẹ thanh trượt Lift/Confidence.</p>';
-    return;
-  }
-  let tbl = '<table><thead><tr><th>Điều kiện (Antecedent)</th><th>Hệ quả (Consequent)</th><th class="num">Support</th><th class="num">Confidence</th><th class="num">Lift</th><th class="num">Leverage</th><th class="num">Conviction</th></tr></thead><tbody>';
-  filtered.forEach(r => {
-    const cls = r.consequent.includes('Cao') ? 'g' : (r.consequent.includes('Thấp') ? 'r' : 'o');
-    tbl += `<tr><td><code>IF ${r.antecedent}</code></td><td><span class="tag ${cls}">${r.consequent}</span></td><td class="num">${r.support.toFixed(4)}</td><td class="num"><strong>${r.confidence.toFixed(4)}</strong></td><td class="num"><strong>${r.lift.toFixed(3)}</strong></td><td class="num">${r.leverage.toFixed(4)}</td><td class="num">${r.conviction >= 999 ? '∞' : r.conviction.toFixed(2)}</td></tr>`;
-  });
-  tbl += '</tbody></table>';
-  document.getElementById('rulesTableWrap').innerHTML = tbl;
-}
-
-// =========================================================================
-// TAB 5: GALLERY OF ALL 10 300-DPI FIGURES
+// TAB 4: GALLERY OF ALL 8 PURE-REGRESSION 300-DPI FIGURES
 // =========================================================================
 function initGallery() {
   const figs = [
-    ['01_eda_yield_by_season_and_province.png', 'Hình 01 · Phân bố năng suất 3 vụ (Tuyến B) & 13 tỉnh ĐBSCL (Tuyến A)'],
-    ['02_eda_collinearity_and_within_corr.png', 'Hình 02 · Đa cộng tuyến thô vs Tương quan phần dư theo từng mùa vụ'],
-    ['03_model_comparison_tier1_and_tier2.png', 'Hình 03 · So sánh đa hình thái 20 mô hình hồi quy (Tuyến B & Tuyến A)'],
-    ['04_sensitivity_calendar_and_spatial.png', 'Hình 04 · Kiểm định độ nhạy lịch thời vụ (±10/±15 ngày) & Zonal vs 1 điểm'],
-    ['05_residual_attribution_salinity_13provinces.png', 'Hình 05 · Bản đồ phần dư LOYO 10 năm & Chứng minh OVB Hạn mặn'],
-    ['06_spatial_generalization_ood_check.png', 'Hình 06 · Ngoại kiểm địa lý OOD (7 dòng vùng giữa & ven biển)'],
-    ['07_ols_assumptions_diagnostics_gd1_gd4.png', 'Hình 07 · Kiểm định 4 giả định OLS (GĐ1–GĐ4): Shapiro-Wilk, Q-Q, BP/White'],
-    ['08_classification_multimodel_roc_and_cm.png', 'Hình 08 · Phân lớp đa hình thái (10 mô hình): Macro-F1, ROC Curve & Confusion Matrix'],
-    ['09_clustering_13provinces_dendrogram_and_pca.png', 'Hình 09 · Gom cụm 13 tỉnh: Elbow/Silhouette, Ward Dendrogram & PCA 2D'],
-    ['10_association_rules_lift_confidence.png', 'Hình 10 · Luật kết hợp định lượng Apriori: Support, Confidence, Lift & Leverage']
+    ['01_eda_yield_by_season_and_province.png', 'Hình 01 · EDA: Phân bố năng suất 3 vụ (Tuyến B) & 13 tỉnh ĐBSCL (Tuyến A)'],
+    ['02_eda_collinearity_and_within_corr.png', 'Hình 02 · EDA: Đa cộng tuyến (VIF 53,47→2,72) & Nghịch lý Simpson theo mùa vụ'],
+    ['03_model_comparison_tier1_and_tier2.png', 'Hình 03 · Kết quả Hồi quy: So sánh đa phương pháp (Tuyến B & Tuyến A Dual-Regime)'],
+    ['04_sensitivity_calendar_and_spatial.png', 'Hình 04 · Độ nhạy: Dịch chuyển lịch thời vụ (±10/±15 ngày) & Zonal vs 1 điểm'],
+    ['05_residual_attribution_salinity_13provinces.png', 'Hình 05 · Phân tích lỗi LOYO 10 năm & Nghịch lý mưa Bến Tre (Chứng minh OVB mặn)'],
+    ['06_spatial_generalization_ood_check.png', 'Hình 06 · Ngoại kiểm địa lý OOD (7 dòng vùng giữa & ven biển) & Chuyển giao 10 tỉnh'],
+    ['07_ols_assumptions_diagnostics_gd1_gd4.png', 'Hình 07 · Kiểm định 4 Giả định OLS (GĐ1–GĐ4): Shapiro-Wilk, Q-Q Plot, BP/White'],
+    ['08_hyperparameter_alpha_sensitivity.png', 'Hình 08 · Độ nhạy siêu tham số α của Ridge (L2), Huber (Robust) & Lasso (L1)']
   ];
   document.getElementById('figGallery').innerHTML = figs.map(([f, cap]) => `
     <div class="gal-item" onclick="openZoom('../results/figures/${f}')">
@@ -1058,12 +982,10 @@ function openZoom(src) {
   document.getElementById('lightbox').classList.add('open');
 }
 
-// Boot all tabs
+// Boot all 4 tabs
 initTab1();
 renderTab2();
 initTab3();
-renderClusters();
-renderRules();
 initGallery();
 </script>
 </body>
@@ -1074,7 +996,6 @@ html_out = html_template.replace('__PAYLOAD_JSON__', payload_json)
 with open('dashboard/index.html', 'w', encoding='utf-8') as f:
     f.write(html_out)
 
-print('=== DONE: INTERACTIVE OFFLINE DASHBOARD GENERATED ===')
+print('=== DONE: PURE-REGRESSION OFFLINE DASHBOARD GENERATED ===')
 print(f'Output: dashboard/index.html ({len(html_out):,} bytes)')
-print(f'Provinces embedded: {len(provinces_meta)} | Track B models: {len(reg_b)} | Classifiers: {len(clf_all)} | Rules DX: {len(payload["rules_dx"])}')
-print(f'Tier tertiles (dev <= 2022): q33={q33}, q67={q67}')
+print(f'Provinces: {len(provinces_meta)} | Track B models: {len(reg_b)} | Track A rows: {len(reg_a)} | Alpha points: {len(alpha_sens)}')
