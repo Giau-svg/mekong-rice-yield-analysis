@@ -244,7 +244,7 @@
             <tr><td><strong>NSO / GSO (2015–2024)</strong></td><td>Lúa Đông Xuân &amp; cụm HT–TĐ toàn 13 tỉnh (đã nâng cấp 2019 chính thức theo NGTK 2021).</td></tr>
             <tr><td><strong>NGTK Tỉnh (AG, KG, CT)</strong></td><td>Tách riêng đủ <strong>3 mùa vụ</strong> (chiếm <strong>40,5%</strong> sản lượng ĐBSCL) + 7 dòng OOD (TG, VL, CM).</td></tr>
             <tr><td><strong>NASA POWER (MERRA-2)</strong></td><td>Khí tượng ngày 2014–2024 (21 ô lưới đất liền, giờ LST): T2M, Tmax, Mưa, RH, Gió 2m.</td></tr>
-            <tr><td><strong>GADM v4.1 + RiceAtlas</strong></td><td>Tính trung bình <strong>trọng số diện tích giao cắt (Zonal)</strong> theo lịch thời vụ 3 tiểu vùng.</td></tr>
+            <tr><td><strong>GADM v4.1 + Khung lịch</strong></td><td>Trung bình <strong>trọng số diện tích (Zonal)</strong> cắt theo <strong>khung lịch tham chiếu 3 tiểu vùng</strong> do nhóm xây dựng (107–124 ngày, từ 17 bản ghi/9 nguồn).</td></tr>
             <tr><td><strong>NOAA PSL (ONI v5)</strong></td><td>Chỉ số ENSO tiền vụ (<code>oni_pre_season</code>) phản ánh tín hiệu khí hậu quy mô lưu vực.</td></tr>
           </tbody>
         </table>
@@ -255,8 +255,8 @@
           <li><strong>Đơn vị quan sát:</strong> <code>1 dòng = 1 Tỉnh × 1 Năm × 1 Vụ</code>.</li>
           <li><strong>Biến mục tiêu:</strong> <code>yield_t_ha</code> (tấn/ha = tạ/ha ÷ 10).</li>
           <li><strong>Tuyến A (Toàn vùng):</strong> <code>127</code> ĐX (khuyết thật 3 dòng Cà Mau ngừng gieo — không bịa nội suy) + <code>130</code> HT–TĐ.</li>
-          <li><strong>Tuyến B (3 vụ riêng):</strong> <code>90</code> dòng cân bằng + <code>540</code> dòng kiểm định độ nhạy lịch <code>±10/±15 ngày</code>.</li>
-          <li><strong>Đạo đức &amp; Hạn chế đã biết:</strong> Không chứa dữ liệu cá nhân (<code>0 PII</code>); chưa có độ mặn thực địa <code>g/l</code>; dữ liệu 2024 là sơ bộ; tránh ngụy biện sinh thái xuống từng hộ đơn lẻ.</li>
+          <li><strong>Tuyến B (3 vụ riêng):</strong> <code>90</code> dòng cân bằng + <code>540</code> dòng độ nhạy (<code>= 6 kịch bản × cùng 90 quan sát</code>).</li>
+          <li><strong>Đạo đức &amp; Hạn chế đã biết:</strong> <code>0 PII</code>; chưa thu thập được ngày gieo–gặt thực tế từng tỉnh–năm; chưa có độ mặn <code>g/l</code>; số liệu 2024 sơ bộ.</li>
         </ul>
       </div>
     </div>
@@ -500,7 +500,7 @@
       </div>
       <div class="box green">
         <h3>Dịch chuyển thích ứng El Niño 2024</h3>
-        <p>So với El Niño 2016, năm El Niño 2024 có <strong>12/12 tỉnh tăng năng suất ĐX</strong> (Bến Tre <strong>+5,04</strong>, Trà Vinh <strong>+2,66</strong>, Kiên Giang <strong>+1,60</strong>) nhờ lịch xuống giống sớm &amp; cống ngăn mặn.</p>
+        <p>So với El Niño 2016, El Niño 2024 có <strong>12/12 tỉnh tăng năng suất ĐX</strong> (Bến Tre <strong>+5,04</strong>, Trà Vinh <strong>+2,66</strong>, Kiên Giang <strong>+1,60</strong>) — phù hợp giả thuyết thích ứng (xuống giống sớm, cống ngăn mặn; chưa có ngày gieo thực tế).</p>
       </div>
     </div>
   </div>
@@ -521,7 +521,7 @@
       </div>
       <div class="fig-box">
         <img src="../results/figures/04_sensitivity_calendar_and_spatial.png" alt="Hình 04 Độ nhạy lịch">
-        <div class="fig-cap">B. Độ nhạy lịch (±10/±15 ngày) &amp; Không gian (Zonal vượt 1 điểm ở cả 6 kịch bản)</div>
+        <div class="fig-cap">B. Độ nhạy lịch (±10/±15 ngày) &amp; Không gian (trên cùng 90 quan sát 3 tỉnh Tuyến B)</div>
       </div>
     </div>
     <div class="g3">
@@ -530,8 +530,8 @@
         <p><strong>Huber CV = 0,178–0,183</strong> trên cả dải α ∈ [0,1; 100]; <strong>Ridge</strong> tối ưu mượt tại α ∈ [2; 25]; <strong>Lasso</strong> chỉ suy thoái khi α &gt; 0,1 ép hết hệ số về 0.</p>
       </div>
       <div class="box green">
-        <h3>Bền vững khung lịch &amp; Zonal GADM</h3>
-        <p>Dịch lịch ±10/±15 ngày, <strong>Ridge+Trend (Test 0,137–0,168)</strong> &amp; <strong>Huber</strong> luôn thắng Baseline (0,300); lấy trung bình diện tích <strong>Zonal &gt; 1 điểm</strong> (CV 0,188 vs 0,194).</p>
+        <h3>Độ nhạy lịch (90 dòng 3 tỉnh) &amp; Zonal</h3>
+        <p><strong>Ridge+Trend</strong> giữ Test MAE <strong>0,137–0,168 &lt; Baseline 0,300</strong> ở cả 5 mức lịch; <strong>Huber (không trend)</strong> thắng trên CV (0,186–0,192) nhưng ngang Baseline trên Test; <strong>Zonal &gt; 1 điểm</strong> ở lịch gốc (CV 0,188 vs 0,194).</p>
       </div>
       <div class="box gold">
         <h3>Ngoại kiểm OOD (7 dòng tỉnh ngoài)</h3>
@@ -566,7 +566,7 @@
             <li><strong>RQ1:</strong> Khử cố định <code>Tỉnh×Vụ</code> giải mã <strong>Nghịch lý Simpson (8/8 biến)</strong> &amp; bóc tách nút thắt riêng của ĐX, HT, TĐ.</li>
             <li><strong>RQ2:</strong> <strong>Huber &amp; Ridge/Lasso + Trend</strong> là phương án tối ưu (giảm 52–54% lỗi Test, R²=0,95, chạy &lt;200ms, giải thích rõ ràng).</li>
             <li><strong>RQ3:</strong> Lỗi lớn nhất thuộc vùng ven biển mặn (<strong>chứng minh OVB Bến Tre</strong>) và ghi nhận <strong>thích ứng El Niño 2024 (12/12 tỉnh tăng)</strong>.</li>
-            <li><strong>RQ4:</strong> Kết luận bền vững qua độ nhạy <code>α</code>, lịch <code>±15 ngày</code> và OOD (<code>−23,6%</code> lỗi).</li>
+            <li><strong>RQ4:</strong> <code>Ridge+Trend</code> duy trì ưu thế qua dải <code>α</code>, 5 mức dịch lịch (3 tỉnh) &amp; OOD (<code>−23,6%</code> lỗi); lịch cố định vẫn là giới hạn cần đối chiếu thực địa.</li>
           </ul>
         </div>
         <div class="box gold">

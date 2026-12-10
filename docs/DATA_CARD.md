@@ -31,7 +31,7 @@ Toàn bộ dữ liệu gốc được lưu bất biến trong `data/raw/` kèm b
 | 3 | **NASA POWER Daily Agroclimatology (MERRA-2 Reanalysis)** | NASA Langley Research Center | Chuỗi khí tượng ngày (`0,5° × 0,625°`, `21` ô lưới đất liền phủ ĐBSCL, giờ địa phương `LST`, 2014–2024): `T2M`, `T2M_MAX`, `T2M_MIN`, `PRECTOTCORR`, `RH2M`, `WS2M` | Public Domain / Open Data (NASA Earth Science Data) |
 | 4 | **GADM v4.1 Administrative Boundaries** | GADM Database | Ranh giới hành chính cấp tỉnh Việt Nam dùng tính **trung bình trọng số diện tích giao cắt (`area-weighted zonal mean`)** cho từng tỉnh thay vì chỉ lấy 1 điểm tọa độ trung tâm | Miễn phí cho mục đích học thuật & phi thương mại |
 | 5 | **NOAA PSL Oceanic Niño Index (ONI v5)** | NOAA Physical Sciences Laboratory | Chỉ số dị thường nhiệt độ mặt biển vùng Niño 3.4 trung bình trượt 3 tháng (`oni_pre_season`) làm tín hiệu ENSO quy mô lưu vực | Public Domain (U.S. Government / NOAA) |
-| 6 | **Lịch thời vụ chuẩn 3 tiểu vùng sinh thái ĐBSCL** | Cục Trồng trọt (Bộ NN&PTNT) & RiceAtlas (IRRI) | Khung ngày gieo – thu hoạch theo 3 tiểu vùng (`thượng nguồn phù sa`, `vùng giữa Nam QL1`, `ven biển nhạy mặn`) dùng cắt cửa sổ khí tượng và sinh 6 kịch bản kiểm định độ nhạy (`0, ±10, ±15 ngày`) | Open Research Data (IRRI CC-BY / Bộ NN&PTNT) |
+| 6 | **Khung lịch thời vụ tham chiếu theo 3 tiểu vùng (do nhóm xây dựng)** | Tổng hợp từ 17 bản ghi trích xuất từ 9 nguồn (Cục Trồng trọt, Khuyến nông Quốc gia, địa phương & tham khảo RiceAtlas) | Khung ngày bắt đầu – kết thúc do nhóm chọn (`107–124 ngày` cho vụ đơn; `190–215 ngày` cho cụm HT–TĐ; tham chiếu chu kỳ `100–105 ngày` của giống BL9) dùng cắt khí tượng và tạo `6` kịch bản đặc trưng (`540 dòng = 6 × 90 quan sát` của 3 tỉnh Tuyến B) | Nguồn tham khảo công khai; mốc ngày cụ thể là giả định nghiên cứu của nhóm (nhãn nội bộ `B_official_subregional_framework`) |
 
 ---
 
@@ -46,17 +46,18 @@ Toàn bộ dữ liệu gốc được lưu bất biến trong `data/raw/` kèm b
 | **9 đặc trưng khí tượng mở rộng** | `t2m_mean_c`, `t2m_max_mean_c`, `t2m_max_peak_c`, `t2m_min_mean_c`, `rh2m_mean_pct`, `hot_days_gt35c`, `dry_days_lt1mm`, `max_consecutive_dry_days`, `heavy_rain_days_gt20mm` | Dùng trong EDA, chứng minh Nghịch lý Simpson, kiểm định Stepwise/Forward/Backward | Không đưa đồng thời toàn bộ vào OLS vì `VIF > 10` |
 | **Cờ kiểm toán nghiệp vụ** | `domain_outlier_flag`, `revision_status`, `source_sha256` | Gắn nhãn thiên tai hạn mặn (`Bến Tre 2016/2020`) và truy xuất nguồn gốc | Bảo toàn ngoại lệ thật, đánh giá song song **Dual-Regime (`127` vs `125`)** |
 
-Chi tiết toàn bộ 35+ cột dữ liệu xem tại [DATA_DICTIONARY.md](DATA_DICTIONARY.md) và 6 quyết định làm sạch tại [QUYET_DINH_LAM_SACH.md](QUYET_DINH_LAM_SACH.md).
+Chi tiết toàn bộ 42 cột dữ liệu (43 cột ở tệp kiểm định độ nhạy) xem tại [DATA_DICTIONARY.md](DATA_DICTIONARY.md) và 6 quyết định làm sạch tại [QUYET_DINH_LAM_SACH.md](QUYET_DINH_LAM_SACH.md).
 
 ---
 
 ## 4. Chất lượng dữ liệu, Điểm yếu & Hạn chế đã biết (Quality & Known Limitations)
 
-1. **Khuyết 3 dòng thật do mất trắng/ngừng gieo ở Tuyến A ĐX (`127/130`):** Cà Mau không ghi nhận số liệu lúa Đông Xuân trong 3 năm (`2015, 2016, 2020`) do chuyển dịch cơ cấu tôm–lúa / rủi ro mặn; nhóm **không nội suy giả mạo** 3 dòng này.
+1. **Khuyết 3 dòng thật ở Tuyến A ĐX (`127/130`):** Cà Mau để trống số liệu lúa Đông Xuân trong 3 năm (`2015, 2016, 2018`) tại nguồn NSO (đã đối chiếu trực tiếp trang PDF `525/527/529`, xem [BANG_THO_DA_TRICH.md](BANG_THO_DA_TRICH.md); năm `2020` có số liệu `5,78 tấn/ha`); nhóm **không điền 0 và không nội suy giả mạo** 3 dòng này.
 2. **Ngoại lệ thiên tai cực đoan (`3σ`):** `Bến Tre ĐX 2016` (`0,05 tấn/ha`, `z = -5,49`) và `Bến Tre ĐX 2020` (`0,04 tấn/ha`, `z = -5,50`) cùng `Cà Mau ĐX 2017` (`3,00 tấn/ha`, `z = -3,03`) là sự kiện xâm nhập mặn lịch sử có thật — được giữ nguyên kèm cờ `domain_outlier_flag` và kiểm soát bằng **Huber Loss** + **Dual-Regime**.
 3. **Số liệu năm `2024` sơ bộ (`preliminary`):** Theo thông lệ công bố của Cục Thống kê, số liệu năm gần nhất (2024) là ước tính/sơ bộ và có thể được điều chỉnh nhẹ ở kỳ NGTK kế tiếp.
-4. **Biến bỏ sót ngoài phạm vi khí tượng (Omitted Variable Bias — OVB):** Dữ liệu hiện tại **chưa bao gồm** độ mặn đo trực tiếp tại trạm thủy văn (`g/l`), lưu lượng dòng chảy sông Mê Kông đầu nguồn (Tân Châu – Châu Đốc), cơ cấu giống lúa, phân bón và tiến độ vận hành cống ngăn mặn.
+4. **Biến bỏ sót ngoài phạm vi khí tượng (Omitted Variable Bias — OVB):** Dữ liệu hiện tại **chưa bao gồm** bức xạ mặt trời / số giờ nắng (chưa có đồng bộ trên cả 30 ô lưới MERRA-2), độ mặn đo trực tiếp tại trạm thủy văn (`g/l`), lưu lượng dòng chảy sông Mê Kông đầu nguồn (Tân Châu – Châu Đốc), cơ cấu giống lúa, phân bón và tiến độ vận hành cống ngăn mặn.
 5. **Bản chất hồi cứu & Cỡ mẫu bảng cấp tỉnh:** Vì đặc trưng khí tượng tổng hợp theo toàn bộ cửa sổ mùa vụ và đơn vị là cấp tỉnh (`n = 90` ở Tuyến B; `n = 127/130` ở Tuyến A), mọi hệ số mô hình chỉ phản ánh **mối liên hệ quan sát (reduced-form association)**, không kết luận nhân quả tuyệt đối và không đại diện cho từng ruộng đơn lẻ.
+6. **Giả định khung lịch thời vụ cố định theo tiểu vùng:** Nhóm chưa thu thập được chuỗi ngày gieo – thu hoạch thực tế đầy đủ cho từng tỉnh, từng năm trong giai đoạn `2015–2024`. Các mốc `window_start_date` và `window_end_date` là lựa chọn cố định theo tiểu vùng của nhóm từ các tài liệu tham khảo; thí nghiệm dịch lịch `±10/±15 ngày` chỉ kiểm tra độ nhạy của quy trình tái tạo đặc trưng và huấn luyện lại trên `90` quan sát của 3 tỉnh Tuyến B khi dịch đều hai đầu cửa sổ, chưa xác nhận lịch gốc khớp với thực tế từng tỉnh–năm trên toàn vùng 13 tỉnh.
 
 ---
 

@@ -32,7 +32,9 @@ const PROVINCE_SUBREGION = [
   ['ca_mau', 'Cà Mau', 'coastal_salinity_prone']
 ];
 
-// Primary growing windows (sowing peak -> main harvest end, ~107–123 days covering 100–105d cycle + staggered sowing)
+// Primary growing windows constructed by the project team from 17 extracted records across 9 sources
+// (107–124 inclusive days for single seasons; 190–215 days for combined HT–TĐ; BL9 100–105d as duration ref).
+// Note: 'B_official_subregional_framework' is an internal project code tag, NOT a government certification.
 // Dong Xuan spans harvest_year - 1 -> harvest_year (startYearOffset = -1).
 const SUBREGION_WINDOWS = {
   upstream_alluvial_3crop: {

@@ -25,7 +25,7 @@ Chi tiết quyết định làm sạch xem tại [QUYET_DINH_LAM_SACH.md](QUYET_
 | `area_ha` | **Chỉ mô tả (KHÔNG làm feature)** | float (ha) | Diện tích gieo trồng quy đổi về ha |
 | `production_t` | **Chỉ mô tả (KHÔNG làm feature)** | float (tấn) | Sản lượng quy đổi về tấn (cấm đưa vào đầu vào mô hình để tránh leakage) |
 | `spatial_method` | Metadata không gian | string | `gadm_area_weighted_zonal_mean` (chính) hoặc `single_acquisition_point` (độ nhạy) |
-| `calendar_tier` / `calendar_shift_days` | Metadata lịch vụ | string / int | Phân tầng khung lịch (`B_official_subregional_framework`) và độ dịch ngày (`0, ±10, ±15`) |
+| `calendar_tier` / `calendar_shift_days` | Metadata lịch vụ | string / int | Nhãn nội bộ do nhóm gán (`B_official_subregional_framework` — khung tham chiếu tiểu vùng từ 17 bản ghi/9 nguồn, không phải chứng nhận nhà nước) và độ dịch ngày (`0, ±10, ±15`) |
 | `window_start_date` / `window_end_date` | Cửa sổ khí tượng | date (`YYYY-MM-DD`) | Ngày đầu – cuối cửa sổ mùa vụ dùng cắt chuỗi khí tượng ngày |
 | `cross_calendar_year` | Kiểm soát năm | bool | `true` với vụ Đông Xuân vắt qua 2 năm dương lịch |
 | `window_days` / `grid_cells_used` | Kiểm soát tổng hợp | int | Số ngày khí tượng hợp lệ trong vụ (0 ngày thiếu) / số ô MERRA-2 giao cắt tỉnh |

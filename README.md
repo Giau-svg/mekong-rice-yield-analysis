@@ -34,9 +34,7 @@ mekong-rice-yield-analysis/
 │   └── Mekong_Rice_Yield_Full_Analysis.ipynb     # Notebook thuần Hồi quy đã thực thi (có bảng HTML & 8 hình)
 ├── slide/
 │   ├── SLIDE_BAO_CAO_DO_AN_SGU.html              # Bộ 12 slide chính (15 phút) + 3 slide phụ lục (đủ 8 biểu đồ)
-│   ├── SLIDE_THUYET_TRINH_DO_AN.md               # Kịch bản thuyết trình 15 phút (Giàu & An)
-│   ├── BO_CAU_HOI_VA_PHAN_BIEN_VAN_DAP.md        # Bộ 16 câu hỏi & đáp án vấn đáp thuần Hồi quy
-│   └── LO_TRINH_ON_VAN_DAP_7_NGAY.md             # Lộ trình ôn tập 7 ngày tập trung tư duy & nghiệp vụ
+│   └── BO_CAU_HOI_VA_PHAN_BIEN_VAN_DAP.md        # Sổ tay Q&A duy nhất (phản biện, học hiểu + link code, kịch bản 15' & ôn 7 ngày)
 ├── results/
 │   ├── figures/                                  # 8 biểu đồ Hồi quy PNG 300 DPI (Hình 01–08)
 │   └── metrics/                                  # 20 bảng kết quả CSV/JSON (MAE, MSE, RMSE, MAPE, R², Runtime)
@@ -70,6 +68,6 @@ python scripts/build_dashboard.py
    - **Tuyến B (`n = 90`, 21 cấu hình):** **`Huber_Anomaly_Ortho5_Trend`** đứng đầu Expanding-CV (`MAE = 0,1771`, giảm `72,5%` so với `Mean Predictor` `0,6450` và `32,5%` so với `Baseline_Median` `0,2624`); trên Test `2023–2024`, **`Ridge/Lasso/Huber + Trend`** đạt `MAE = 0,1369–0,1447` (`MAPE = 2,17–2,25%`, $R^2 = 0{,}949–0{,}954$), vượt trội `OLS` thuần, `Decision Tree`, `Random Forest` (chậm hơn 3×), `GBR`, `SVR-RBF` (overfit `0,3372`) và `MLP-ReLU`.
    - **Tuyến A 13 tỉnh Đông Xuân (Dual-Regime `127` vs `125`):** Kiểm định $3\sigma$ & Shapiro-Wilk ($p < 10^{-10}$) chứng minh 2 năm mất trắng Bến Tre phá vỡ `OLS` (`CV = 0,7180`), trong khi **`Huber`** thắng tuyệt đối mọi kỹ thuật ở cả 2 chế độ (`CV = 0,4482` đủ 127; `0,3519` ex-salinity 125).
 3. **Phân tích lỗi LOYO 10 năm & Chứng minh OVB Hạn mặn:** `5/5` sai số lớn nhất toàn vùng thuộc vùng ven biển (`Bến Tre 2020: -5,05`, `Bến Tre 2016: -4,71`, `Cà Mau 2017: -3,12`, `Trà Vinh 2020: -2,98`, `Trà Vinh 2016: -2,12`). Tại Bến Tre, năm 2020 có mưa tiền vụ nhiều hơn năm 2015 tới `+44%` nhưng năng suất vẫn sập từ `5,09 → 0,04 tấn/ha` — bằng chứng định lượng của cú sốc xâm nhập mặn thượng nguồn Mê Kông (OVB).
-4. **Độ nhạy & Dịch chuyển chế độ thích ứng:** Sai số `Huber/Ridge` ổn định trên dải rộng $\alpha \in [1; 50]$ và trên cả 6 kịch bản dịch lịch `±10/±15 ngày`; ngoại kiểm OOD giảm `23,6%` sai số (`0,1884 → 0,1440`); so sánh El Niño `2016 vs 2024` ghi nhận `12/12` tỉnh tăng năng suất ĐX nhờ xuống giống sớm né mặn.
+4. **Độ nhạy, Giới hạn lịch thời vụ & Dịch chuyển chế độ thích ứng:** Sai số CV của `Huber/Ridge` ổn định trên dải rộng $\alpha$; trong 5 mức dịch đều cửa sổ lịch `±10/±15 ngày` trên 90 quan sát của 3 tỉnh Tuyến B (`540 = 6 × 90`), `Ridge + Trend` duy trì `Test MAE = 0,1369–0,1683 < Baseline 0,3002` và `Huber` (không xu hướng) giữ ưu thế trên CV (`0,1855–0,1924 < 0,2624`), phép gán `Zonal` tốt hơn `1 điểm` tại lịch gốc (lưu ý khung lịch `107–124 ngày` là tham chiếu do nhóm xây dựng từ 17 bản ghi/9 nguồn, chưa thay thế ngày gieo–gặt thực tế từng tỉnh–năm); ngoại kiểm OOD 7 dòng giảm `23,6%` sai số (`0,1884 → 0,1440`); so sánh El Niño `2016 vs 2024` ghi nhận `12/12` tỉnh tăng năng suất ĐX (phù hợp với giả thuyết bối cảnh về đẩy sớm lịch xuống giống né mặn và vận hành cống ngăn mặn; bộ dữ liệu chưa có ngày gieo thực tế để kiểm chứng trực tiếp).
 
 Chi tiết đầy đủ xem tại [BAO_CAO_PHAN_TICH_VA_MO_HINH.md](docs/BAO_CAO_PHAN_TICH_VA_MO_HINH.md), [DATA_CARD.md](docs/DATA_CARD.md) và [AI_USE_AND_CONTRIBUTION_LOG.md](docs/AI_USE_AND_CONTRIBUTION_LOG.md).
